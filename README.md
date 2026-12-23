@@ -26,3 +26,11 @@ No orders are sent. Displayed liquidity is not executed volume. Absorption is a 
 
 ## Environment
 See .env.example. All timestamps are UTC. Configure PRICE_BUCKET before interpreting footprint levels; it is an aggregation increment, not an exchange tick-size claim.
+
+
+## Raw event archive
+- SQLite WAL archive stores Binance aggregate trades and raw depth-diff events with exchange timestamps and IDs.
+- Duplicate trade/depth messages are ignored by primary keys.
+- `/api/v1/archive` reports the captured time range and event counts.
+- `app.storage.replay.iter_trades()` streams archived trades in timestamp order for deterministic research without loading the full dataset into memory.
+- Set `EVENT_DB_PATH` to change the database location. Back up the SQLite database and its WAL safely while the app is stopped.
