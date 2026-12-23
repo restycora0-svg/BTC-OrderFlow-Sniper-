@@ -33,6 +33,14 @@ class BinanceUsdmFeed:
             response.raise_for_status()
             return response.json()
 
+    def _process_trade(self, msg: dict) -> None:
+        aggressor = "sell" if msg.get("m") else "buy"
+        trade = Trade(event_time_ms=int(msg["E"]), trade_time_ms=int(msg["T"]),
+                      price=float(msg["p"]), quantity=float(msg["q"]),
+                      aggressor=aggressor, trade_id=int(msg["a"]))
+        self.store.record_trade(self.store_symbol, trade, msg)
+        self.metrics.add_trade(trade)
+
     async def _snapshot_with_buffer(self, ws, buffer: deque) -> dict:
         snapshot_task = asyncio.create_task(self._snapshot())
         try:
@@ -45,6 +53,9 @@ class BinanceUsdmFeed:
                     if msg.get("e") == "depthUpdate":
                         self.store.record_depth(self.store_symbol, msg)
                         buffer.append(msg)
+                    elif msg.get("e") == "aggTrade":
+                        self._process_trade(msg)
+                    self.last_event_ms = int(msg.get("E", 0)) or self.last_event_ms
                 else:
                     recv_task.cancel()
                     try:
@@ -52,17 +63,9 @@ class BinanceUsdmFeed:
                     except asyncio.CancelledError:
                         pass
             return await snapshot_task
-        except Exception:
+        except BaseException:
             snapshot_task.cancel()
             raise
-
-    def _process_trade(self, msg: dict) -> None:
-        aggressor = "sell" if msg.get("m") else "buy"
-        trade = Trade(event_time_ms=int(msg["E"]), trade_time_ms=int(msg["T"]),
-                      price=float(msg["p"]), quantity=float(msg["q"]),
-                      aggressor=aggressor, trade_id=int(msg["a"]))
-        self.store.record_trade(self.store_symbol, trade, msg)
-        self.metrics.add_trade(trade)
 
     async def run(self) -> None:
         streams = f"{self.symbol}@aggTrade/{self.symbol}@depth@100ms"
@@ -76,8 +79,6 @@ class BinanceUsdmFeed:
                     self.book.invalidate()
                     snapshot = await self._snapshot_with_buffer(ws, buffer)
                     self.book.load_snapshot(snapshot)
-                    # Binance USD-M Futures uses U/u for the snapshot bridge and pu
-                    # (previous event final ID) for every subsequent continuity check.
                     while buffer and int(buffer[0]["u"]) < self.book.last_update_id:
                         buffer.popleft()
                     if not buffer:

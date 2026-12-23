@@ -22,8 +22,9 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await task
     spot_feed.store.close()
+    futures_feed.store.close()
 
-app = FastAPI(title="BTC Order Flow Sniper", version="0.3.0", lifespan=lifespan,
+app = FastAPI(title="BTC Order Flow Sniper", version="0.3.1", lifespan=lifespan,
               description="Research-only market microstructure monitor. No order execution.")
 
 @app.get("/health")
