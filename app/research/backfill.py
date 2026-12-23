@@ -128,6 +128,8 @@ class BinanceAggregateTradeBackfiller:
             rows = await self._get_page(params)
             if not rows:
                 break
+            if all(int(row["T"]) > end_ms for row in rows):
+                break
             count, last_id = self._persist_page(rows, start_ms, end_ms)
             total += count
             if len(rows) < self.page_limit or last_id is None:

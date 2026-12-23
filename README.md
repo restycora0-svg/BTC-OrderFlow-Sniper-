@@ -35,13 +35,13 @@ The Futures REST aggregate-trade endpoint currently exposes only the most recent
 
 **Data limitations:** aggregate trades combine executions from the same taker order at the same price/time (Spot) or compressed market trades (Futures). They are not a complete individual-fill tape. Historical trade backfill does not recreate historical order-book depth, queue position, or hidden liquidity. Spot and Futures remain separate datasets.
 
-## Current implementation
+## Deterministic footprint replay\n\nBuild minute bars with a $1 price bucket (choose the bucket deliberately for the instrument):\n\n```bash\npython -m app.research.replay_engine --db data/btc_orderflow.sqlite3 --symbol btcusdt --interval-ms 60000 --price-bucket 1 --output data/spot_1m_footprint.jsonl\n```\n\nUse `um:btcusdt` for Futures. Bars are epoch-aligned, include executed buy/sell volume and per-price delta, and are streamed to JSONL without loading the full archive into memory. The replay is event-time ordered and does not use future trades to form an already emitted bar.\n\n## Current implementation
 - Binance Spot aggregate-trade and diff-depth collector.
 - Binance USDⓈ-M Futures aggregate-trade and diff-depth collector.
 - Separate book synchronization: Spot update-ID bridging; Futures snapshot bridge plus `pu == previous u` continuity.
 - SQLite WAL archive for raw trades and depth events; venue namespaces prevent Spot/Futures symbol collisions.
 - Historical aggregate-trade backfill CLI for Spot and recent USDⓈ-M Futures.
-- Timestamp-ordered streaming trade replay.
+- Timestamp-ordered streaming trade replay with deterministic OHLC/price-level footprint bars and JSONL export.
 - Aggressor-side delta, price-bucket footprint, CVD and heuristic absorption diagnostics.
 - Read-only FastAPI research endpoints for both venues.
 
