@@ -29,6 +29,14 @@ class BinanceSpotFeed:
             response.raise_for_status()
             return response.json()
 
+    def _process_trade(self, msg: dict) -> None:
+        aggressor = "sell" if msg.get("m") else "buy"
+        trade = Trade(event_time_ms=int(msg["E"]), trade_time_ms=int(msg["T"]),
+                      price=float(msg["p"]), quantity=float(msg["q"]),
+                      aggressor=aggressor, trade_id=int(msg["a"]))
+        self.store.record_trade(self.symbol, trade, msg)
+        self.metrics.add_trade(trade)
+
     async def _receive_snapshot_and_buffer(self, ws, buffer: deque) -> dict:
         snapshot_task = asyncio.create_task(self._snapshot())
         try:
@@ -40,6 +48,9 @@ class BinanceSpotFeed:
                     if msg.get("e") == "depthUpdate":
                         self.store.record_depth(self.symbol, msg)
                         buffer.append(msg)
+                    elif msg.get("e") == "aggTrade":
+                        self._process_trade(msg)
+                    self.last_event_ms = int(msg.get("E", 0)) or self.last_event_ms
                 else:
                     recv_task.cancel()
                     try:
@@ -47,7 +58,7 @@ class BinanceSpotFeed:
                     except asyncio.CancelledError:
                         pass
             return await snapshot_task
-        except Exception:
+        except BaseException:
             snapshot_task.cancel()
             raise
 
@@ -77,12 +88,7 @@ class BinanceSpotFeed:
                             self.store.record_depth(self.symbol, msg)
                             self.book.apply_diff(msg)
                         elif event_type == "aggTrade":
-                            aggressor = "sell" if msg.get("m") else "buy"
-                            trade = Trade(event_time_ms=int(msg["E"]), trade_time_ms=int(msg["T"]),
-                                price=float(msg["p"]), quantity=float(msg["q"]),
-                                aggressor=aggressor, trade_id=int(msg["a"]))
-                            self.store.record_trade(self.symbol, trade, msg)
-                            self.metrics.add_trade(trade)
+                            self._process_trade(msg)
                         self.last_event_ms = int(msg.get("E", 0)) or self.last_event_ms
                     self.connected = False
             except asyncio.CancelledError:
