@@ -9,5 +9,6 @@ class Settings(BaseSettings):
     price_bucket: float = 10.0
     footprint_window_seconds: int = 60
     max_book_levels: int = 100
+    event_db_path: str = "data/btc_orderflow.sqlite3"
 
 settings = Settings()

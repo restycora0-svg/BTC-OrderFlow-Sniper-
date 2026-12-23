@@ -16,8 +16,9 @@ async def lifespan(app: FastAPI):
         feed_task.cancel()
         with suppress(asyncio.CancelledError):
             await feed_task
+    feed.store.close()
 
-app = FastAPI(title="BTC Order Flow Sniper", version="0.1.0", lifespan=lifespan,
+app = FastAPI(title="BTC Order Flow Sniper", version="0.2.0", lifespan=lifespan,
               description="Research-only market microstructure monitor. No order execution.")
 
 @app.get("/health")
@@ -38,8 +39,13 @@ async def orderflow():
             "absorption": feed.metrics.absorption_diagnostic(),
             "warning": "Research diagnostics only; not a trade signal."}
 
+@app.get("/api/v1/archive")
+async def archive():
+    return feed.store.summary(feed.symbol)
+
 @app.get("/api/v1/status")
 async def status():
-    return {"mode": "research", "execution_enabled": False, "spot": health.__name__,
-            "symbol": settings.symbol.upper(), "book": feed.book.view(5),
-            "metrics": feed.metrics.footprint()}
+    return {"mode": "research", "execution_enabled": False,
+            "feed_connected": feed.connected, "book_valid": feed.book.valid,
+            "symbol": settings.symbol.upper(), "archive": feed.store.summary(feed.symbol),
+            "book": feed.book.view(5), "metrics": feed.metrics.footprint()}

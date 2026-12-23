@@ -1,4 +1,6 @@
-import asyncio, json, logging
+import asyncio
+import json
+import logging
 from collections import deque
 import httpx
 import websockets
@@ -6,6 +8,7 @@ from app.config import settings
 from app.orderflow.book import LocalOrderBook, BookSyncError
 from app.orderflow.metrics import OrderFlowMetrics
 from app.orderflow.models import Trade
+from app.storage.event_store import EventStore
 
 log = logging.getLogger(__name__)
 
@@ -14,6 +17,7 @@ class BinanceSpotFeed:
         self.symbol = settings.symbol.lower()
         self.book = LocalOrderBook()
         self.metrics = OrderFlowMetrics(price_bucket=settings.price_bucket, window_seconds=settings.footprint_window_seconds)
+        self.store = EventStore(settings.event_db_path)
         self.connected = False
         self.last_event_ms: int | None = None
         self.last_error: str | None = None
@@ -25,6 +29,28 @@ class BinanceSpotFeed:
             response.raise_for_status()
             return response.json()
 
+    async def _receive_snapshot_and_buffer(self, ws, buffer: deque) -> dict:
+        snapshot_task = asyncio.create_task(self._snapshot())
+        try:
+            while not snapshot_task.done():
+                recv_task = asyncio.create_task(ws.recv())
+                done, _ = await asyncio.wait({snapshot_task, recv_task}, return_when=asyncio.FIRST_COMPLETED)
+                if recv_task in done:
+                    msg = json.loads(recv_task.result()).get("data", {})
+                    if msg.get("e") == "depthUpdate":
+                        self.store.record_depth(self.symbol, msg)
+                        buffer.append(msg)
+                else:
+                    recv_task.cancel()
+                    try:
+                        await recv_task
+                    except asyncio.CancelledError:
+                        pass
+            return await snapshot_task
+        except Exception:
+            snapshot_task.cancel()
+            raise
+
     async def run(self) -> None:
         streams = f"{self.symbol}@aggTrade/{self.symbol}@depth@100ms"
         url = f"{settings.binance_spot_ws}?streams={streams}"
@@ -34,18 +60,8 @@ class BinanceSpotFeed:
                 async with websockets.connect(url, ping_interval=20, ping_timeout=60, close_timeout=5, max_queue=10000) as ws:
                     self.connected = True
                     self.book.invalidate()
-                    # Buffer depth diffs while the REST snapshot is fetched.
-                    async def receive_until_snapshot():
-                        snapshot_task = asyncio.create_task(self._snapshot())
-                        while not snapshot_task.done():
-                            raw = await asyncio.wait_for(ws.recv(), timeout=15)
-                            msg = json.loads(raw).get("data", {})
-                            if msg.get("e") == "depthUpdate":
-                                buffer.append(msg)
-                        return await snapshot_task
-                    snapshot = await receive_until_snapshot()
+                    snapshot = await self._receive_snapshot_and_buffer(ws, buffer)
                     self.book.load_snapshot(snapshot)
-                    # Discard updates fully covered by snapshot, then find the bridging update.
                     while buffer and int(buffer[0]["u"]) <= self.book.last_update_id:
                         buffer.popleft()
                     if buffer:
@@ -58,13 +74,17 @@ class BinanceSpotFeed:
                         msg = json.loads(raw).get("data", {})
                         event_type = msg.get("e")
                         if event_type == "depthUpdate":
+                            self.store.record_depth(self.symbol, msg)
                             self.book.apply_diff(msg)
                         elif event_type == "aggTrade":
-                            # m=true means buyer was maker, therefore seller was taker/aggressor.
                             aggressor = "sell" if msg.get("m") else "buy"
-                            self.metrics.add_trade(Trade(event_time_ms=int(msg["E"]), trade_time_ms=int(msg["T"]),
-                                price=float(msg["p"]), quantity=float(msg["q"]), aggressor=aggressor, trade_id=int(msg["a"])))
+                            trade = Trade(event_time_ms=int(msg["E"]), trade_time_ms=int(msg["T"]),
+                                price=float(msg["p"]), quantity=float(msg["q"]),
+                                aggressor=aggressor, trade_id=int(msg["a"]))
+                            self.store.record_trade(self.symbol, trade, msg)
+                            self.metrics.add_trade(trade)
                         self.last_event_ms = int(msg.get("E", 0)) or self.last_event_ms
+                    self.connected = False
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
