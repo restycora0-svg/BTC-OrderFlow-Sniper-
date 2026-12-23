@@ -3,9 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from collections import defaultdict
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 
 def load_bars(path: str) -> list[dict[str, Any]]:
@@ -166,7 +165,7 @@ def _simulate_candidate(
 def _metrics(trades: list[dict[str, Any]]) -> dict[str, Any]:
     if not trades:
         return {"trades": 0, "wins": 0, "losses": 0, "win_rate": 0.0,
-                "expectancy_r": 0.0, "profit_factor": 0.0, "max_drawdown_r": 0.0}
+                "expectancy_r": 0.0, "profit_factor": 0.0, "candidate_sequence_drawdown_r": 0.0}
     returns = [float(t["net_r"]) for t in trades]
     wins = [x for x in returns if x > 0]
     losses = [x for x in returns if x < 0]
@@ -184,8 +183,8 @@ def _metrics(trades: list[dict[str, Any]]) -> dict[str, Any]:
         "breakeven": len(returns) - len(wins) - len(losses),
         "win_rate": len(wins) / len(trades),
         "expectancy_r": sum(returns) / len(returns),
-        "profit_factor": gross_win / gross_loss if gross_loss else (math.inf if gross_win else 0.0),
-        "max_drawdown_r": drawdown,
+        "profit_factor": gross_win / gross_loss if gross_loss else (None if gross_win else 0.0),
+        "candidate_sequence_drawdown_r": drawdown,
         "average_win_r": sum(wins) / len(wins) if wins else 0.0,
         "average_loss_r": sum(losses) / len(losses) if losses else 0.0,
     }
@@ -214,6 +213,8 @@ def discover_candidates(
         raise ValueError("train_fraction must be between 0.1 and 0.9")
     if min(spread_bps, slippage_bps, fee_bps) < 0:
         raise ValueError("cost assumptions cannot be negative")
+    if spread_bps / 2.0 + slippage_bps >= 10_000:
+        raise ValueError("spread and slippage assumptions produce a non-positive fill price")
     split_index = max(1, min(len(bars) - 1, int(len(bars) * train_fraction)))
     records: list[dict[str, Any]] = []
     for i in range(lookback - 1, len(bars) - 1):
