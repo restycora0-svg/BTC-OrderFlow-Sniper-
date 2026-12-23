@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -143,7 +142,7 @@ class BinanceAggregateTradeBackfiller:
         return total
 
     async def backfill(self, start_ms: int, end_ms: int) -> dict[str, Any]:
-        if start_ms < 0 or end_ms <= start_ms:
+        if start_ms < 0 or end_ms < start_ms:
             raise ValueError("Require 0 <= start_ms < end_ms")
         if self.venue == "usdm":
             now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
