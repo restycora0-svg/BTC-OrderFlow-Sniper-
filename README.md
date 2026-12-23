@@ -13,13 +13,34 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Open `/docs`. Run tests with `pytest -q`.
+Open `/docs`. Run tests with `PYTHONPATH=. pytest -q`.
+
+## Historical aggregate-trade backfill
+
+Backfill Binance executed aggregate trades into the same SQLite archive used by live collectors:
+
+```bash
+python -m app.research.backfill --venue spot --symbol BTCUSDT --start-ms 1735689600000 --end-ms 1735775999999
+```
+
+Use UTC Unix timestamps in milliseconds. Both bounds are inclusive. The importer resumes safely by rerunning the same range: the archive deduplicates on venue-namespaced aggregate trade ID.
+
+For USDⓈ-M Futures:
+
+```bash
+python -m app.research.backfill --venue usdm --symbol BTCUSDT --start-ms 1766500000000 --end-ms 1766503500000
+```
+
+The Futures REST aggregate-trade endpoint currently exposes only the most recent 48 hours and requires time windows shorter than one hour. The importer enforces both restrictions. Older Futures history must be sourced from Binance's public historical data archive; it cannot be retrieved from this REST endpoint. The importer paginates full pages by aggregate trade ID and retries transient rate-limit/server errors with bounded backoff.
+
+**Data limitations:** aggregate trades combine executions from the same taker order at the same price/time (Spot) or compressed market trades (Futures). They are not a complete individual-fill tape. Historical trade backfill does not recreate historical order-book depth, queue position, or hidden liquidity. Spot and Futures remain separate datasets.
 
 ## Current implementation
 - Binance Spot aggregate-trade and diff-depth collector.
 - Binance USDⓈ-M Futures aggregate-trade and diff-depth collector.
 - Separate book synchronization: Spot update-ID bridging; Futures snapshot bridge plus `pu == previous u` continuity.
 - SQLite WAL archive for raw trades and depth events; venue namespaces prevent Spot/Futures symbol collisions.
+- Historical aggregate-trade backfill CLI for Spot and recent USDⓈ-M Futures.
 - Timestamp-ordered streaming trade replay.
 - Aggressor-side delta, price-bucket footprint, CVD and heuristic absorption diagnostics.
 - Read-only FastAPI research endpoints for both venues.
